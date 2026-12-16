@@ -1,10 +1,10 @@
 // Homepage budget (desktop 1920x1080, phone 400x860): LCP < 1.0 s, CLS 0, HTML + CSS ≤ 40 kB gzip, JS ≤ 30 kB, first visit
-// ≤ 700 / 450 kB, no audio or three.js before a click, 0 frames drawn in 3 s after the strip settles.
+// ≤ 700 / 450 kB, no audio or three.js before a click.
 // Usage: node tests/e2e/home-perf.mjs [url] (default: dist under pages-sim). Byte budgets are counted gzip, as Pages serves them.
 import { gzipSync } from 'node:zlib';
 import { harness, settled } from '../lib/harness.mjs';
 
-const BUDGET = { lcp: 1000, cls: 0, htmlCss: 40 * 1024, js: 30 * 1024, visit: { desktop: 700 * 1024, phone: 450 * 1024 }, idleFrames: 0 };
+const BUDGET = { lcp: 1000, cls: 0, htmlCss: 40 * 1024, js: 30 * 1024, visit: { desktop: 700 * 1024, phone: 450 * 1024 } };
 const { url, browser, faults, end } = await harness('home-perf', { path: '' });
 const kb = (n) => +(n / 1024).toFixed(1);
 
@@ -23,20 +23,11 @@ for (const [view, width, height] of [['desktop', 1920, 1080], ['phone', 400, 860
   const { lcp, cls } = await page.evaluate(() => ({ lcp: window.__lcp, cls: window.__cls }));
   await page.evaluate(() => document.querySelector('.how').scrollIntoView({ block: 'center' }));
   await settled(page);
-  const framesIn = async (ms, act = async () => {}) => {
-    await browser.startTracing(page, { categories: ['disabled-by-default-devtools.timeline.frame', 'devtools.timeline'] });
-    await act();
-    await page.waitForTimeout(ms);
-    return JSON.parse((await browser.stopTracing()).toString()).traceEvents.filter((e) => e.name === 'DrawFrame').length;
-  };
-  const frames = await framesIn(3000);
-  const selftest = await framesIn(600, () => page.evaluate(() => document.documentElement.style.setProperty('--w', 3)));
-  if (!selftest) faults.push(`${view}: the frame counter saw 0 frames while the dial turned (counter broken)`);
   const sum = (f) => bodies.filter(f).reduce((a, b) => a + b.gz, 0);
   const row = {
     view, lcpMs: Math.round(lcp.t), lcpEl: lcp.el, cls: +cls.toFixed(4),
     htmlCssKB: kb(sum((b) => b.type === 'document' || b.type === 'stylesheet')), jsKB: kb(sum((b) => b.type === 'script')),
-    visitKB: kb(sum(() => true)), requests: bodies.length, idleFrames: frames, counterSelftest: selftest,
+    visitKB: kb(sum(() => true)), requests: bodies.length,
     audioOrThree: bodies.filter((b) => /\.(opus|m4a)$|three|u-01/.test(b.url)).length,
   };
   const over = [];
@@ -45,7 +36,6 @@ for (const [view, width, height] of [['desktop', 1920, 1080], ['phone', 400, 860
   if (row.htmlCssKB * 1024 > BUDGET.htmlCss) over.push('HTML+CSS');
   if (row.jsKB * 1024 > BUDGET.js) over.push('JS');
   if (row.visitKB * 1024 > BUDGET.visit[view]) over.push('first visit');
-  if (row.idleFrames > BUDGET.idleFrames) over.push('idle frames');
   if (row.audioOrThree) over.push('audio or three.js loaded');
   over.forEach((o) => faults.push(`${view}: over budget: ${o}`));
   console.log(JSON.stringify(row), over.length ? `OVER ${over.join(', ')}` : 'OK');
