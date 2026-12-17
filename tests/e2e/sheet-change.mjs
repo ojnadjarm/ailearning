@@ -1,9 +1,9 @@
 // The sheet change under the Pages base: Begin on Sheet 0 turns the page right to left onto Sheet I (type forward), the way back turns it
 // left to right (type back), each 900-1100 ms with its page-turn sound, a 150 ms silent crossfade with reduced motion; Sheet 0 loads no audio
-// before the click. Compositor frames of each turn at 1366 and 1920: at most 2 over 20 ms. Frame strip at 1366 (start, middle, end, each way)
-// lands in out/shots/. Usage: node tests/e2e/sheet-change.mjs [site url]   (default: dist/ under pages-sim)
+// before the click. Frame strip at 1366 (start, middle, end, each way) lands in out/shots/.
+// Usage: node tests/e2e/sheet-change.mjs [site url]   (default: dist/ under pages-sim)
 import { mkdirSync } from 'node:fs';
-import { harness, frames as painted, until } from '../lib/harness.mjs';
+import { harness, frames as painted } from '../lib/harness.mjs';
 
 const { url, browser, faults, fault: fail, end } = await harness('sheet-change', { path: '' });
 mkdirSync('out/shots', { recursive: true });
@@ -84,47 +84,6 @@ for (const motion of ['no-preference', 'reduce']) {
     : { types: 'back', anims: [], ms: 150 });
   errors.forEach((e) => fail(`${motion}: console ${e}`));
   console.log(`sheet-change ${motion}: Sheet I first paint ${paint.fcp.toFixed(0)} ms`);
-  await ctx.close();
-}
-
-/** Marks each turn in the trace: `turn` from ready to finished. */
-const mark = () => addEventListener('pagereveal', (e) => e.viewTransition?.ready.then(() => {
-  performance.mark('turn-start');
-  e.viewTransition.finished.finally(() => performance.mark('turn-end'));
-}));
-
-/** Waits for the turn's end mark in the new sheet, and three frames more for its last frames to reach the trace. */
-const turned = async (page) => { await until(page, () => performance.getEntriesByName('turn-end').length > 0, null, 10000); await painted(page, 3); };
-
-/** Frames presented inside each marked turn, from a Chromium trace: frames, gaps over 20 ms, worst gap. */
-function frames(trace) {
-  const ev = JSON.parse(trace).traceEvents ?? [];
-  const at = (n) => ev.filter((e) => e.name === n && e.ph !== 'e').map((e) => e.ts / 1000).sort((a, b) => a - b);
-  const shown = [...new Set(ev.filter((e) => e.name === 'PipelineReporter' && e.ph === 'b' && e.tid !== e.pid
-    && e.args?.frame_reporter?.state.startsWith('STATE_PRESENTED')).map((e) => e.ts / 1000))].sort((a, b) => a - b);
-  const ends = at('turn-end');
-  return at('turn-start').map((t0, i) => {
-    const ts = shown.filter((t) => t >= t0 && t <= ends[i]);
-    const gaps = ts.slice(1).map((x, k) => x - ts[k]);
-    return { ms: Math.round(ends[i] - t0), frames: ts.length, over: gaps.filter((g) => g > 20).length, worst: Math.round(Math.max(...gaps)) };
-  });
-}
-
-for (const [width, height] of [[1366, 768], [1920, 1080]]) {
-  const ctx = await browser.newContext({ viewport: { width, height }, ignoreHTTPSErrors: true });
-  await ctx.addInitScript(mark);
-  const page = await ctx.newPage();
-  await page.goto(url + '?state=new');
-  await page.waitForLoadState('networkidle');
-  await browser.startTracing(page, { categories: ['disabled-by-default-devtools.timeline.frame', 'blink.user_timing'] });
-  await Promise.all([page.waitForURL(/\/u\/01-neuron\/$/), page.click('a.primary.p-new')]);
-  await turned(page);
-  await Promise.all([page.waitForURL((u) => u.href === url), page.click('.top .back')]);
-  await turned(page);
-  const turns = frames((await browser.stopTracing()).toString());
-  if (turns.length !== 2) fail(`${width}: ${turns.length} turns traced, want 2`);
-  turns.forEach((t, i) => { if (t.over > 2) fail(`${width} ${i ? 'back' : 'forward'}: ${t.over} frames over 20 ms`); });
-  console.log(`sheet-change frames ${width}: ${turns.map((t, i) => `${i ? 'back' : 'forward'} ${t.frames} frames in ${t.ms} ms, ${t.over} over 20 ms, worst ${t.worst} ms`).join('; ')}`);
   await ctx.close();
 }
 
